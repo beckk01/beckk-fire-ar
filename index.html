@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Beckk Fire AR — Gate 1: Hello AR</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; }
+  #ui {
+    position: fixed; left: 0; right: 0; top: 0; z-index: 10;
+    padding: 14px; color: #fff; pointer-events: none;
+  }
+  #ui .card {
+    background: rgba(0,0,0,0.65); border-radius: 12px; padding: 12px 14px;
+    max-width: 520px; margin: 0 auto; pointer-events: auto;
+  }
+  #ui h1 { font-size: 18px; margin: 0 0 6px; }
+  #ui p { font-size: 14px; line-height: 1.5; margin: 6px 0; }
+  #status { font-size: 14px; font-weight: bold; }
+  #startBtn {
+    display: block; width: 100%; margin-top: 10px; padding: 14px;
+    font-size: 18px; font-weight: bold; color: #111;
+    background: #f5c542; border: none; border-radius: 10px; cursor: pointer;
+  }
+  #startBtn:disabled { background: #888; color: #eee; cursor: default; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 18px; z-index: 10;
+    text-align: center; color: #fff; font-size: 15px; font-weight: bold;
+    text-shadow: 0 1px 4px #000; pointer-events: none; display: none;
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="ui">
+  <div class="card">
+    <h1>Beckk Fire AR — Gate 1: Hello AR</h1>
+    <p id="status">Memeriksa dukungan AR...</p>
+    <p>Tes: buka kamera AR, deteksi lantai, taruh 1 kubus. Ketuk layar untuk menaruh/memindah kubus.</p>
+    <button id="startBtn" disabled>Mulai AR</button>
+  </div>
+</div>
+<div id="hint">Arahkan ke lantai, lalu ketuk layar untuk menaruh kubus</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const statusEl = document.getElementById('status');
+const startBtn = document.getElementById('startBtn');
+const hintEl = document.getElementById('hint');
+const uiEl = document.getElementById('ui');
+
+function setStatus(t) { statusEl.textContent = t; }
+
+// --- Three.js dasar ---
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+// Cahaya
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+dirLight.position.set(1, 2, 1);
+scene.add(dirLight);
+
+// Kubus (disembunyikan sampai ditempatkan)
+const cube = new THREE.Mesh(
+  new THREE.BoxGeometry(0.2, 0.2, 0.2),
+  new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.4, metalness: 0.1 })
+);
+cube.visible = false;
+scene.add(cube);
+
+// Reticle (cincin penanda titik bidik di lantai)
+const reticle = new THREE.Mesh(
+  new THREE.RingGeometry(0.07, 0.09, 32),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+);
+reticle.rotation.x = -Math.PI / 2;
+reticle.visible = false;
+scene.add(reticle);
+
+let xrSession = null;
+let hitTestSource = null;
+let hitTestSourceRequested = false;
+
+// --- Cek dukungan AR ---
+async function checkSupport() {
+  if (!('xr' in navigator)) {
+    setStatus('HP/browser ini tidak mendukung WebXR. Buka halaman ini di Chrome Android.');
+    return;
+  }
+  try {
+    const ok = await navigator.xr.isSessionSupported('immersive-ar');
+    if (ok) {
+      setStatus('AR didukung di HP ini. Tekan "Mulai AR".');
+      startBtn.disabled = false;
+    } else {
+      setStatus('AR tidak didukung (immersive-ar tidak tersedia). Pastikan Google Play Services for AR terpasang dan HP masuk daftar ARCore.');
+    }
+  } catch (e) {
+    setStatus('Gagal memeriksa AR: ' + e.message);
+  }
+}
+
+// --- Mulai sesi AR ---
+startBtn.addEventListener('click', async () => {
+  try {
+    xrSession = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['local-floor', 'plane-detection', 'dom-overlay'],
+      domOverlay: { root: document.getElementById('ui') }
+    });
+    setStatus('Sesi AR jalan. Arahkan ke lantai.');
+    hintEl.style.display = 'block';
+    startBtn.disabled = true;
+
+    xrSession.addEventListener('end', () => {
+      xrSession = null;
+      hitTestSource = null;
+      hitTestSourceRequested = false;
+      reticle.visible = false;
+      hintEl.style.display = 'none';
+      setStatus('Sesi AR berakhir. Tekan "Mulai AR" untuk coba lagi.');
+      startBtn.disabled = false;
+    });
+
+    // Ketuk layar = taruh/pindah kubus ke titik reticle
+    xrSession.addEventListener('select', () => {
+      if (reticle.visible) {
+        cube.position.copy(reticle.position);
+        cube.visible = true;
+      }
+    });
+
+    await renderer.xr.setSession(xrSession);
+  } catch (e) {
+    setStatus('Gagal membuka AR: ' + e.message);
+    startBtn.disabled = false;
+  }
+});
+
+// --- Loop render + hit-test ---
+const tempMatrix = new THREE.Matrix4();
+renderer.setAnimationLoop((time, frame) => {
+  if (!frame || !xrSession) { renderer.render(scene, camera); return; }
+
+  const refSpace = renderer.xr.getReferenceSpace();
+  if (!hitTestSourceRequested) {
+    xrSession.requestReferenceSpace('viewer').then((viewerSpace) => {
+      xrSession.requestHitTestSource({ space: viewerSpace }).then((source) => {
+        hitTestSource = source;
+      }).catch(() => {});
+    }).catch(() => {});
+    hitTestSourceRequested = true;
+  }
+
+  if (hitTestSource) {
+    const hits = frame.getHitTestResults(hitTestSource);
+    if (hits.length > 0) {
+      const hit = hits[0];
+      const pose = hit.getPose(refSpace);
+      reticle.visible = true;
+      reticle.position.set(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z);
+      reticle.updateMatrixWorld(true);
+      // Ratakan cincin mengikuti permukaan
+      tempMatrix.fromArray(pose.transform.matrix);
+      reticle.quaternion.setFromRotationMatrix(tempMatrix);
+    } else {
+      reticle.visible = false;
+    }
+  }
+
+  // Kubus berputar pelan supaya kelihatan 3D
+  if (cube.visible) cube.rotation.y += 0.01;
+
+  renderer.render(scene, camera);
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+checkSupport();
+</script>
+</body>
+</html>
